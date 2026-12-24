@@ -7,6 +7,9 @@ sudo mkdir -p /home/pi/Downloads wget -P /home/pi/Downloads https://downloads.ra
 
 Image Preperation
 
+unxz -v raspios-bookworm-arm64-lite.img.xz
+
+
 To bake firstrun.sh directly into a reusable .img file on a Linux host (or WSL2), mount the image's boot partition using a loop device, inject the script, and update cmdline.txt.
 
 Step 1: Attach the Image to a Loop Device
