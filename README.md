@@ -1,5 +1,7 @@
 # custom-raspberry-pi-image-SD-card-and-nvme
 
+Warning Written With AI
+
 Using the SD card as /boot/firmware and the NVMe drive as your root filesystem (/) is a classic, rock-solid setup on the Raspberry Pi 4. It completely avoids USB boot-order quirks and EEPROM changes because the Pi 4 always boots from the SD card first and immediately hands off the OS to the fast NVMe drive.
 
 1. Flash Both Drives Identically
