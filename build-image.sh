@@ -1,0 +1,281 @@
+#!/bin/bash
+set -euo pipefail
+
+# ==============================================================================
+# Configuration (override via environment variables or edit defaults below)
+# ==============================================================================
+WORK_DIR="${WORK_DIR:-$HOME/Downloads}"
+IMG_URL="${IMG_URL:-https://raspberrypi.com}"
+IMG_NAME="${IMG_NAME:-raspios-trixie-arm64}"
+
+TARGET_USER="${TARGET_USER:-pi}"
+TARGET_PASS="${TARGET_PASS:-raspberry}"
+
+# Optional Wi-Fi (leave WIFI_SSID empty to skip Wi-Fi setup)
+WIFI_SSID="${WIFI_SSID:-}"
+WIFI_PASS="${WIFI_PASS:-}"
+WIFI_COUNTRY="${WIFI_COUNTRY:-US}"
+
+NVME_DEV="${NVME_DEV:-/dev/nvme0n1}"
+SD_DEV="${SD_DEV:-/dev/mmcblk0}"
+
+BOOT_MNT="/mnt/pi-boot"
+ROOT_MNT="/mnt/pi-root"
+LOOP_DEV=""
+
+# ==============================================================================
+# Cleanup trap (ensures mounts and loop devices are detached on exit or error)
+# ==============================================================================
+cleanup() {
+  sync || true
+  mountpoint -q "$BOOT_MNT" && umount "$BOOT_MNT" || true
+  mountpoint -q "$ROOT_MNT" && umount "$ROOT_MNT" || true
+  if [ -n "$LOOP_DEV" ] && losetup "$LOOP_DEV" &>/dev/null; then
+    losetup -d "$LOOP_DEV" || true
+  fi
+}
+trap cleanup EXIT
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Please run as root (e.g., sudo ./build-image.sh)"
+  exit 1
+fi
+
+for cmd in wget unxz losetup sed openssl uuidgen xz; do
+  if ! command -v "$cmd" &>/dev/null; then
+    echo "Missing required tool: $cmd"
+    exit 1
+  fi
+done
+
+mkdir -p "$WORK_DIR" "$BOOT_MNT" "$ROOT_MNT"
+cd "$WORK_DIR"
+
+# ==============================================================================
+# 1. Download & Decompress Image
+# ==============================================================================
+if [ ! -f "${IMG_NAME}.img" ]; then
+  if [ ! -f "${IMG_NAME}.img.xz" ]; then
+    echo ">>> Downloading 64-bit Raspberry Pi OS Trixie..."
+    wget -O "${IMG_NAME}.img.xz" "$IMG_URL"
+  fi
+  echo ">>> Decompressing ${IMG_NAME}.img.xz..."
+  unxz -v "${IMG_NAME}.img.xz"
+fi
+
+# ==============================================================================
+# 2. Attach Loop Device & Mount Boot Partition
+# ==============================================================================
+echo ">>> Attaching loop device..."
+LOOP_DEV=$(losetup --show -fP "${IMG_NAME}.img")
+echo "Attached at $LOOP_DEV"
+mount "${LOOP_DEV}p1" "$BOOT_MNT"
+
+# ==============================================================================
+# 3. Write Two-Stage firstrun.sh
+# ==============================================================================
+echo ">>> Writing firstrun.sh to boot partition..."
+cat << EOF > "${BOOT_MNT}/firstrun.sh"
+#!/bin/bash
+set -e
+
+NVME_DEV="${NVME_DEV}"
+NVME_PART="\${NVME_DEV}p1"
+BOOT_DIR="/boot/firmware"
+[ ! -d "\$BOOT_DIR" ] && BOOT_DIR="/boot"
+
+# 1. Wipe and partition the NVMe drive as a single ext4 root partition
+wipefs -a "\$NVME_DEV"
+parted -s "\$NVME_DEV" mklabel gpt
+parted -s "\$NVME_DEV" mkpart primary ext4 0% 100%
+partprobe "\$NVME_DEV"
+sleep 2
+mkfs.ext4 -F -L rootfs "\$NVME_PART"
+
+# 2. Mount NVMe and clone the current root filesystem
+mkdir -p /mnt/nvme
+mount "\$NVME_PART" /mnt/nvme
+rsync -axHAWXS --numeric-ids --info=progress2 \\
+  --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \\
+  --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' \\
+  --exclude='/media/*' --exclude='/lost+found' / /mnt/nvme/
+
+# 3. Get the new NVMe PARTUUID and update fstab on the NVMe drive
+NVME_PARTUUID=\$(blkid -s PARTUUID -o value "\$NVME_PART")
+sed -i "s|PARTUUID=[^ ]*  */  *|PARTUUID=\${NVME_PARTUUID}  /  |" /mnt/nvme/etc/fstab
+
+# 4. Create Stage 2 script (runs after reboot once NVMe is root & online)
+cat << 'STAGE2' > /mnt/nvme/usr/local/sbin/setup-stage2.sh
+#!/bin/bash
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+TARGET_USER="${TARGET_USER}"
+SD_DEV="${SD_DEV}"
+SD_SWAP_PART="\${SD_DEV}p2"
+
+# Disable default swapfile/zram swap services so we swap to the SD partition
+systemctl stop dphys-swapfile.service 2>/dev/null || true
+systemctl disable dphys-swapfile.service 2>/dev/null || true
+
+# Delete old SD root partition (partition 2) and recreate it to fill the SD card
+parted -s "\$SD_DEV" rm 2
+parted -s "\$SD_DEV" mkpart primary linux-swap 513MiB 100%
+partprobe "\$SD_DEV"
+sleep 2
+
+# Format as swap, add to fstab, and activate
+mkswap -L sd-swap "\$SD_SWAP_PART"
+SWAP_UUID=\$(blkid -s UUID -o value "\$SD_SWAP_PART")
+echo "UUID=\${SWAP_UUID} none swap sw,pri=10 0 0" >> /etc/fstab
+swapon -a
+
+# Install base prerequisites and recommended utilities
+apt-get update
+apt-get install -y --no-install-recommends \\
+  ca-certificates \\
+  curl \\
+  wget \\
+  gnupg \\
+  git \\
+  htop \\
+  btop \\
+  tmux \\
+  vim \\
+  nvme-cli \\
+  gparted \\
+  vlc \\
+  mesa-vulkan-drivers
+
+# Add Docker's official GPG key and Debian Trixie ARM64 repository
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://docker.com -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+
+cat << 'DOCKERREPO' > /etc/apt/sources.list.d/docker.sources
+Types: deb
+URIs: https://docker.com
+Suites: trixie
+Components: stable
+Architectures: arm64
+Signed-By: /etc/apt/keyrings/docker.asc
+DOCKERREPO
+
+# Install Docker Engine, CLI, Buildx, and Compose plugins
+apt-get update
+apt-get install -y \\
+  docker-ce \\
+  docker-ce-cli \\
+  containerd.io \\
+  docker-buildx-plugin \\
+  docker-compose-plugin
+
+systemctl enable docker
+systemctl start docker
+usermod -aG docker "\$TARGET_USER"
+
+# Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
+su - "\$TARGET_USER" -c 'wget -qO- https://githubusercontent.com | bash'
+su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
+
+apt-get clean
+
+# Self-destruct service and script, then reboot
+systemctl disable setup-stage2.service
+rm -f /etc/systemd/system/setup-stage2.service /usr/local/sbin/setup-stage2.sh
+reboot
+STAGE2
+
+chmod +x /mnt/nvme/usr/local/sbin/setup-stage2.sh
+
+# 5. Register one-shot systemd service on NVMe OS
+cat << 'SERVICE' > /mnt/nvme/etc/systemd/system/setup-stage2.service
+[Unit]
+Description=Convert SD card to swap and install Docker and Steam
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/setup-stage2.sh
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+ln -sf /etc/systemd/system/setup-stage2.service /mnt/nvme/etc/systemd/system/multi-user.target.wants/setup-stage2.service
+
+umount /mnt/nvme
+
+# 6. Point cmdline.txt to NVMe root and remove firstrun trigger
+sed -i "s|root=PARTUUID=[^ ]*|root=PARTUUID=\${NVME_PARTUUID}|" "\${BOOT_DIR}/cmdline.txt"
+sed -i 's| systemd.run=[^ ]*||g; s| systemd.run_success_action=[^ ]*||g; s| systemd.unit=[^ ]*||g' "\${BOOT_DIR}/cmdline.txt"
+
+rm -f "\${BOOT_DIR}/firstrun.sh"
+exit 0
+EOF
+
+chmod +x "${BOOT_MNT}/firstrun.sh"
+
+# ==============================================================================
+# 4. Pre-Configure Headless User, SSH, and Optional Wi-Fi
+# ==============================================================================
+echo ">>> Configuring headless user (${TARGET_USER}) and SSH..."
+PASS_HASH=$(openssl passwd -6 "$TARGET_PASS")
+echo "${TARGET_USER}:${PASS_HASH}" > "${BOOT_MNT}/userconf.txt"
+touch "${BOOT_MNT}/ssh"
+
+if [ -n "$WIFI_SSID" ]; then
+  echo ">>> Configuring Wi-Fi (${WIFI_SSID})..."
+  mount "${LOOP_DEV}p2" "$ROOT_MNT"
+  cat << EOF > "${ROOT_MNT}/etc/NetworkManager/system-connections/preconfigured.nmconnection"
+[connection]
+id=preconfigured
+uuid=$(uuidgen)
+type=wifi
+autoconnect=true
+
+[wifi]
+mode=infrastructure
+ssid=${WIFI_SSID}
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=${WIFI_PASS}
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+EOF
+  chmod 600 "${ROOT_MNT}/etc/NetworkManager/system-connections/preconfigured.nmconnection"
+  sed -i "s|$| cfg80211.ieee80211_regdom=${WIFI_COUNTRY}|" "${BOOT_MNT}/cmdline.txt"
+  umount "$ROOT_MNT"
+fi
+
+# ==============================================================================
+# 5. Patch cmdline.txt
+# ==============================================================================
+echo ">>> Patching cmdline.txt..."
+sed -i 's| init=/usr/lib/raspberrypi-sys-mods/firstboot||g; s| init=/usr/lib/raspi-config/init_resize.sh||g' "${BOOT_MNT}/cmdline.txt"
+sed -i 's|$| systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' "${BOOT_MNT}/cmdline.txt"
+
+# ==============================================================================
+# 6. Detach Loop Device & Re-Compress for Raspberry Pi Imager
+# ==============================================================================
+echo ">>> Unmounting and detaching loop device..."
+sync
+umount "$BOOT_MNT"
+losetup -d "$LOOP_DEV"
+LOOP_DEV=""
+
+echo ">>> Re-compressing ${IMG_NAME}.img into ${IMG_NAME}.img.xz..."
+xz -v -T0 "${IMG_NAME}.img"
+
+echo "=============================================================================="
+echo "Build complete: ${WORK_DIR}/${IMG_NAME}.img.xz"
+echo "Flash with Raspberry Pi Imager (Choose OS -> Use custom) and select 'No'"
+echo "when asked to apply OS customization settings."
+echo "=============================================================================="
+
