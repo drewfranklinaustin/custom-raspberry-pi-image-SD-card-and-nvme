@@ -4,7 +4,7 @@ curl -fsSL https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry
 
 2. Download & Run Ethernet
 
-curl -fsSL https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/main/build-image.sh -o build-image.sh && chmod +x build-image.sh && sudo bash ./build-image.sh
+curl -fsSL -o /home/pi/Downloads/build-image.sh https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/main/build-image.sh -o build-image.sh && chmod +x build-image.sh && sudo bash ./build-image.sh
 
 3. Download Locally First (To Inspect or Edit)
 
