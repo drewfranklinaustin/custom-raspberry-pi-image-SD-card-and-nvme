@@ -4,12 +4,12 @@ set -euo pipefail
 # ==============================================================================
 # Configuration (override via environment variables or edit defaults below)
 # ==============================================================================
-WORK_DIR="${WORK_DIR:-$HOME/Downloads}"
-IMG_URL="${IMG_URL:-https://raspberrypi.com}"
+WORK_DIR="${WORK_DIR:-$PWD}"
+IMG_URL="${IMG_URL:-}"
 IMG_NAME="${IMG_NAME:-raspios-trixie-arm64}"
 
 TARGET_USER="${TARGET_USER:-pi}"
-TARGET_PASS="${TARGET_PASS:-raspberry}"
+TARGET_PASS="${TARGET_PASS:-}"
 
 # Optional Wi-Fi (leave WIFI_SSID empty to skip Wi-Fi setup)
 WIFI_SSID="${WIFI_SSID:-}"
@@ -41,6 +41,21 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+if [ -z "$TARGET_PASS" ]; then
+  if [ ! -t 0 ]; then
+    echo "Set TARGET_PASS or run interactively to enter the target user's password." >&2
+    exit 1
+  fi
+  read -r -s -p "Set password for ${TARGET_USER}: " TARGET_PASS
+  echo
+  read -r -s -p "Confirm password: " TARGET_PASS_CONFIRM
+  echo
+  if [ -z "$TARGET_PASS" ] || [ "$TARGET_PASS" != "$TARGET_PASS_CONFIRM" ]; then
+    echo "Passwords must be non-empty and match." >&2
+    exit 1
+  fi
+fi
+
 for cmd in wget unxz losetup sed openssl uuidgen xz; do
   if ! command -v "$cmd" &>/dev/null; then
     echo "Missing required tool: $cmd"
@@ -56,9 +71,22 @@ cd "$WORK_DIR"
 # ==============================================================================
 if [ ! -f "${IMG_NAME}.img" ]; then
   if [ ! -f "${IMG_NAME}.img.xz" ]; then
+    if [ -z "$IMG_URL" ]; then
+      echo "Set IMG_URL to a direct HTTPS URL for the Raspberry Pi OS .img.xz image." >&2
+      exit 1
+    fi
+    case "$IMG_URL" in
+      https://*) ;;
+      *)
+        echo "IMG_URL must use HTTPS." >&2
+        exit 1
+        ;;
+    esac
     echo ">>> Downloading 64-bit Raspberry Pi OS Trixie..."
     wget -O "${IMG_NAME}.img.xz" "$IMG_URL"
   fi
+  echo ">>> Checking ${IMG_NAME}.img.xz..."
+  xz -t "${IMG_NAME}.img.xz"
   echo ">>> Decompressing ${IMG_NAME}.img.xz..."
   unxz -v "${IMG_NAME}.img.xz"
 fi
@@ -102,7 +130,11 @@ rsync -axHAWXS --numeric-ids --info=progress2 \\
 
 # 3. Get the new NVMe PARTUUID and update fstab on the NVMe drive
 NVME_PARTUUID=\$(blkid -s PARTUUID -o value "\$NVME_PART")
-sed -i "s|PARTUUID=[^ ]*  */  *|PARTUUID=\${NVME_PARTUUID}  /  |" /mnt/nvme/etc/fstab
+if [ -z "\$NVME_PARTUUID" ] || ! grep -Eq '^[^#[:space:]]+[[:space:]]+/[[:space:]]' /mnt/nvme/etc/fstab; then
+  echo "Could not find the NVMe PARTUUID or root entry in /etc/fstab" >&2
+  exit 1
+fi
+sed -i -E "s|^[^#[:space:]]+[[:space:]]+/([[:space:]]+)|PARTUUID=\${NVME_PARTUUID} /\\1|" /mnt/nvme/etc/fstab
 
 # 4. Create Stage 2 script (runs after reboot once NVMe is root & online)
 cat << 'STAGE2' > /mnt/nvme/usr/local/sbin/setup-stage2.sh
@@ -149,12 +181,12 @@ apt-get install -y --no-install-recommends \\
 
 # Add Docker's official GPG key and Debian Trixie ARM64 repository
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://docker.com -o /etc/apt/keyrings/docker.asc
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
 
 cat << 'DOCKERREPO' > /etc/apt/sources.list.d/docker.sources
 Types: deb
-URIs: https://docker.com
+URIs: https://download.docker.com/linux/debian
 Suites: trixie
 Components: stable
 Architectures: arm64
@@ -175,7 +207,7 @@ systemctl start docker
 usermod -aG docker "\$TARGET_USER"
 
 # Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
-su - "\$TARGET_USER" -c 'wget -qO- https://githubusercontent.com | bash'
+su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
 
 apt-get clean
@@ -203,6 +235,7 @@ ExecStart=/usr/local/sbin/setup-stage2.sh
 WantedBy=multi-user.target
 SERVICE
 
+mkdir -p /mnt/nvme/etc/systemd/system/multi-user.target.wants
 ln -sf /etc/systemd/system/setup-stage2.service /mnt/nvme/etc/systemd/system/multi-user.target.wants/setup-stage2.service
 
 umount /mnt/nvme
