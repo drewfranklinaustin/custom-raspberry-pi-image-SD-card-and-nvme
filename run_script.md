@@ -1,15 +1,3 @@
-1. Download & Run Wifi
+1. Download & Run
 
-curl -fsSL https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/main/build-image.sh -o build-image.sh && chmod +x build-image.sh && sudo bash ./build-image.sh | sudo TARGET_USER="pi" TARGET_PASS="yourpassword" WIFI_SSID="YourSSID" WIFI_PASS="YourWiFiPassword" bash
-
-2. Download & Run Ethernet
-
-curl -fsSL -o /home/pi/Downloads/build-image.sh https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/main/build-image.sh -o build-image.sh && chmod +x build-image.sh && sudo bash ./build-image.sh
-
-3. Download Locally First (To Inspect or Edit)
-
-curl -fsSL https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/main/build-image.sh 
-
-chmod +x build-image.sh
-
-sudo TARGET_USER="pi" TARGET_PASS="yourpassword" ./build-image.sh
+mkdir -p /home/pi/Downloads && cd /home/pi/Downloads && wget -O raspios-trixie-arm64.img.xz "https://downloads.raspberrypi.com/raspios_arm64/images/raspios_arm64-2026-12-24/2026-12-24-raspios-trixie-arm64.img.xz" && curl -fsSL -H "Accept: application/vnd.github.v3.raw" "https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/refs/heads/main/build-image.sh" -o build-image.sh && chmod +x build-image.sh && sudo bash ./build-image.sh
