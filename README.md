@@ -1,6 +1,9 @@
 Custom Raspberry Pi Image
 
 Warning Written with AI
+change directory if your user is another folder
+
+sudo mkdir -p /home/pi/Downloads wget -P /home/Pi/Downloads https://downloads.raspberrypi.com/raspios_arm64/images/raspios_arm64-2026-12-24/2026-12-24-raspios-trixie-arm64.img.xz
 
 Image Preperation
 
