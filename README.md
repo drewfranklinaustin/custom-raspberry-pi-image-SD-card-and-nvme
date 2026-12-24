@@ -1,3 +1,61 @@
+Custom Raspberry Pi Image
+
+Warning Written with AI
+
+Image Preperation
+
+To bake firstrun.sh directly into a reusable .img file on a Linux host (or WSL2), mount the image's boot partition using a loop device, inject the script, and update cmdline.txt.
+
+Step 1: Attach the Image to a Loop Device
+
+Run losetup with --partscan (-P) so Linux automatically detects and maps the partitions inside the .img file:
+bash
+sudo losetup -fP /path/to/your-custom-raspios.img
+Use code with caution.
+Check which loop device was assigned (usually /dev/loop0):
+bash
+losetup -j /path/to/your-custom-raspios.img
+Use code with caution.
+You should see /dev/loop0p1 (the FAT32 bootfs partition) and /dev/loop0p2 (the ext4 rootfs partition).
+
+Step 2: Mount bootfs and Inject firstrun.sh
+
+1. Create a mount point and mount partition 1:bash
+sudo mkdir -p /mnt/pi-boot
+sudo mount /dev/loop0p1 /mnt/pi-boot
+Use code with caution.
+2. Copy firstrun.sh into the boot partition:bash
+sudo cp /path/to/firstrun.sh /mnt/pi-boot/firstrun.sh
+sudo chmod +x /mnt/pi-boot/firstrun.sh
+Use code with caution.
+(Ensure firstrun.sh has LF line endings; you can run sudo dos2unix /mnt/pi-boot/firstrun.sh if unsure.)
+
+Step 3: Patch cmdline.txt
+
+You need to strip the default partition resizer (so it doesn't waste time expanding the SD card before wiping it) and append the systemd.run trigger:
+bash
+sudo sed -i 's| init=/usr/lib/raspberrypi-sys-mods/firstboot||g; s| init=/usr/lib/raspi-config/init_resize.sh||g' /mnt/pi-boot/cmdline.txt
+sudo sed -i 's|$| systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' /mnt/pi-boot/cmdline.txt
+Use code with caution.
+Verify that /mnt/pi-boot/cmdline.txt is still a single continuous line with no accidental line breaks:
+bash
+cat /mnt/pi-boot/cmdline.txt
+Use code with caution.
+
+Step 4: Unmount and Detach
+
+Flush writes, unmount the partition, and release the loop device so the .img file is cleanly saved and ready to flash:
+bash
+sync
+sudo umount /mnt/pi-boot
+sudo losetup -d /dev/loop0
+Use code with caution.
+(Optional) If you also want to pre-configure a user, SSH keys, or Wi-Fi inside the .img without using Raspberry Pi Imager's GUI customization (which would overwrite firstrun.sh), you can mount /dev/loop0p2 before detaching and drop a userconf.txt and empty ssh file into /mnt/pi-boot.
+If you'd like to automate this further or add pre-configured settings into the .img, let me know:
+• Your host OS (Linux, macOS, or Windows) if you aren't using Linux losetup
+• Whether you need to bake in a default user, SSH key, or Wi-Fi credentials so it boots headless on the first try
+
+
 You can achieve this using a single Raspberry Pi OS image by leveraging Raspberry Pi Imager's firstrun.sh mechanism (or placing firstrun.sh directly in the boot partition alongside systemd.run in cmdline.txt).
 Because the Raspberry Pi 4 (based on your recent setup context) boots from the SD card first by default, the initial boot will happen cleanly off the SD card. During that first boot, firstrun.sh will execute as root and can partition the NVMe drive, migrate the root filesystem over to it, update the boot pointers, and repurpose the remainder of the SD card as swap.
 
