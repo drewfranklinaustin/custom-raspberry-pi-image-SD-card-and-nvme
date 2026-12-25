@@ -144,6 +144,36 @@ export DEBIAN_FRONTEND=noninteractive
 TARGET_USER="${TARGET_USER}"
 SD_DEV="${SD_DEV}"
 SD_SWAP_PART="\${SD_DEV}p2"
+SKIP_WINE=0
+WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
+
+if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
+  PI_MODEL=\$(tr -d '\\0' < /proc/device-tree/model 2>/dev/null || true)
+  case "\$PI_MODEL" in
+    *"Raspberry Pi 5"*)
+      BOOT_CONFIG="/boot/firmware/config.txt"
+      [ -f "\$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
+      if [ ! -f "\$BOOT_CONFIG" ]; then
+        echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
+        SKIP_WINE=1
+      elif [ -e "\$WINE_KERNEL_SWITCH_MARKER" ]; then
+        echo "The Pi 5 remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
+        SKIP_WINE=1
+      else
+        printf '\\n[pi5]\\nkernel=kernel8.img\\n' >> "\$BOOT_CONFIG"
+        touch "\$WINE_KERNEL_SWITCH_MARKER"
+        sync
+        echo "Switching the Pi 5 to its 4 KB kernel before installing Wine (x64); rebooting."
+        reboot
+        exit 0
+      fi
+      ;;
+    *)
+      echo "The 16 KB kernel is incompatible with Wine (x64); skipping Wine installation." >&2
+      SKIP_WINE=1
+      ;;
+  esac
+fi
 
 # Disable default swapfile/zram swap services so we swap to the SD partition
 systemctl stop dphys-swapfile.service 2>/dev/null || true
@@ -182,6 +212,7 @@ apt-get install -y --no-install-recommends \\
   vim \\
   nvme-cli \\
   gparted \\
+  synaptic \\
   vlc \\
   mesa-vulkan-drivers
 
@@ -199,6 +230,11 @@ Architectures: arm64
 Signed-By: /etc/apt/keyrings/docker.asc
 DOCKERREPO
 
+# Add the official Waydroid repository for Debian Trixie
+curl -fsSL https://repo.waydro.id -o /tmp/waydroid-repo.sh
+bash /tmp/waydroid-repo.sh trixie
+rm -f /tmp/waydroid-repo.sh
+
 # Install Docker Engine, CLI, Buildx, and Compose plugins
 apt-get update
 apt-get install -y \\
@@ -206,7 +242,8 @@ apt-get install -y \\
   docker-ce-cli \\
   containerd.io \\
   docker-buildx-plugin \\
-  docker-compose-plugin
+  docker-compose-plugin \\
+  waydroid
 
 systemctl enable docker
 systemctl start docker
@@ -215,6 +252,9 @@ usermod -aG docker "\$TARGET_USER"
 # Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
 su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
+if [ "\$SKIP_WINE" -eq 0 ]; then
+  su - "\$TARGET_USER" -c '~/pi-apps/manage install "Wine (x64)"'
+fi
 
 apt-get clean
 
@@ -229,12 +269,13 @@ chmod +x /mnt/nvme/usr/local/sbin/setup-stage2.sh
 # 5. Register one-shot systemd service on NVMe OS
 cat << 'SERVICE' > /mnt/nvme/etc/systemd/system/setup-stage2.service
 [Unit]
-Description=Convert SD card to swap and install Docker and Steam
+Description=Convert SD card to swap and install configured applications
 After=local-fs.target network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=infinity
 ExecStart=/usr/local/sbin/setup-stage2.sh
 
 [Install]
