@@ -146,6 +146,86 @@ SD_DEV="${SD_DEV}"
 SD_SWAP_PART="\${SD_DEV}p2"
 SKIP_WINE=0
 WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
+PROGRESS_FILE="/var/lib/setup-stage2/progress"
+
+write_progress() {
+  local state="$1" percent="$2" message="$3"
+  mkdir -p /var/lib/setup-stage2
+  printf '%s\t%s\t%s\n' "$state" "$percent" "$message" > "${PROGRESS_FILE}.tmp"
+  chmod 0644 "${PROGRESS_FILE}.tmp"
+  mv -f "${PROGRESS_FILE}.tmp" "$PROGRESS_FILE"
+}
+
+report_failure() {
+  local status=$?
+  trap - EXIT
+  if [ "$status" -ne 0 ]; then
+    write_progress failed 100 "Setup failed (exit ${status}); inspect journalctl -u setup-stage2.service."
+  fi
+}
+trap report_failure EXIT
+
+cat << 'PROGRESS_UI' > /usr/local/bin/setup-stage2-progress
+#!/bin/bash
+set +e
+
+PROGRESS_FILE="/var/lib/setup-stage2/progress"
+while ! command -v zenity >/dev/null 2>&1; do
+  if [ -r "$PROGRESS_FILE" ]; then
+    IFS=$'\t' read -r state _ _ < "$PROGRESS_FILE"
+    [ "$state" = failed ] && exit 0
+  fi
+  sleep 2
+done
+
+{
+  last_message=""
+  while true; do
+    state=running
+    percent=0
+    message="Waiting for system setup to start."
+    if [ -r "$PROGRESS_FILE" ]; then
+      IFS=$'\t' read -r state percent message < "$PROGRESS_FILE"
+    fi
+    if [ "$message" != "$last_message" ]; then
+      printf '# %s\n' "$message"
+      last_message="$message"
+    fi
+    case "$state" in
+      complete|failed)
+        printf '100\n'
+        break
+        ;;
+      *)
+        printf '%s\n' "$percent"
+        ;;
+    esac
+    sleep 3
+  done
+} | zenity --progress --title="Raspberry Pi setup" --text="Preparing first-boot setup..." \
+  --percentage=0 --no-cancel --auto-close --width=500
+
+if [ -r "$PROGRESS_FILE" ]; then
+  IFS=$'\t' read -r state _ message < "$PROGRESS_FILE"
+  if [ "$state" = failed ]; then
+    zenity --error --title="Setup failed" \
+      --text="$message
+Inspect the setup log with: sudo journalctl -u setup-stage2.service"
+  fi
+fi
+exit 0
+PROGRESS_UI
+chmod 0755 /usr/local/bin/setup-stage2-progress
+mkdir -p /etc/xdg/autostart
+cat << 'AUTOSTART' > /etc/xdg/autostart/setup-stage2-progress.desktop
+[Desktop Entry]
+Type=Application
+Name=First-boot setup progress
+Exec=/usr/local/bin/setup-stage2-progress
+NoDisplay=true
+AUTOSTART
+
+write_progress running 0 "Preparing first-boot setup."
 
 if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
   BOOT_DIR="/boot/firmware"
@@ -161,6 +241,7 @@ if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
     echo "The system remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
     SKIP_WINE=1
   else
+    write_progress running 5 "Switching to the 4 KB kernel; rebooting."
     printf '\\n[all]\\nkernel=kernel8.img\\n' >> "\$BOOT_CONFIG"
     touch "\$WINE_KERNEL_SWITCH_MARKER"
     sync
@@ -171,6 +252,7 @@ if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
 fi
 
 # Disable default swapfile/zram swap services so we swap to the SD partition
+write_progress running 10 "Preparing SD card swap."
 systemctl stop dphys-swapfile.service 2>/dev/null || true
 systemctl disable dphys-swapfile.service 2>/dev/null || true
 
@@ -194,6 +276,7 @@ echo "UUID=\${SWAP_UUID} none swap sw,pri=10 0 0" >> /etc/fstab
 swapon -a
 
 # Install base prerequisites and recommended utilities
+write_progress running 20 "Installing system tools and QEMU."
 apt-get update
 apt-get install -y --no-install-recommends \\
   ca-certificates \\
@@ -210,11 +293,13 @@ apt-get install -y --no-install-recommends \\
   synaptic \\
   vlc \\
   mesa-vulkan-drivers \\
+  zenity \\
   qemu-system-x86 \\
   qemu-user-static \\
   binfmt-support
 
 # Add Docker's official GPG key and Debian Trixie ARM64 repository
+write_progress running 35 "Configuring Docker and Waydroid repositories."
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
@@ -234,6 +319,7 @@ bash /tmp/waydroid-repo.sh trixie
 rm -f /tmp/waydroid-repo.sh
 
 # Install Docker Engine, CLI, Buildx, and Compose plugins
+write_progress running 45 "Installing Docker and Waydroid."
 apt-get update
 apt-get install -y \\
   docker-ce \\
@@ -248,19 +334,27 @@ systemctl start docker
 usermod -aG docker "\$TARGET_USER"
 
 # Install Box86, Box64, Steam, and Wine through Pi-Apps as the target user
+write_progress running 60 "Installing Pi-Apps."
 su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
+write_progress running 65 "Installing Box86."
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Box86"'
+write_progress running 72 "Installing Box64."
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Box64"'
+write_progress running 80 "Installing Steam."
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
 if [ "\$SKIP_WINE" -eq 0 ]; then
+  write_progress running 90 "Installing Wine (x64)."
   su - "\$TARGET_USER" -c '~/pi-apps/manage install "Wine (x64)"'
 fi
 
+write_progress running 97 "Finishing setup."
 apt-get clean
 
 # Self-destruct service and script, then reboot
+write_progress complete 100 "Setup complete; rebooting."
 systemctl disable setup-stage2.service
-rm -f /etc/systemd/system/setup-stage2.service /usr/local/sbin/setup-stage2.sh
+rm -f /etc/systemd/system/setup-stage2.service /usr/local/sbin/setup-stage2.sh \
+  /etc/xdg/autostart/setup-stage2-progress.desktop /usr/local/bin/setup-stage2-progress
 reboot
 STAGE2
 
@@ -269,12 +363,12 @@ chmod +x /mnt/nvme/usr/local/sbin/setup-stage2.sh
 # 5. Register one-shot systemd service on NVMe OS
 cat << 'SERVICE' > /mnt/nvme/etc/systemd/system/setup-stage2.service
 [Unit]
-Description=Convert SD card to swap and install configured applications
+Description=First-boot setup and application installation
 After=local-fs.target network-online.target
 Wants=network-online.target
 
 [Service]
-Type=oneshot
+Type=simple
 TimeoutStartSec=infinity
 ExecStart=/usr/local/sbin/setup-stage2.sh
 
