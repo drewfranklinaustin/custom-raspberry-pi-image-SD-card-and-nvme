@@ -16,7 +16,6 @@ WIFI_SSID="${WIFI_SSID:-}"
 WIFI_PASS="${WIFI_PASS:-}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-US}"
 
-NVME_DEV="${NVME_DEV:-/dev/nvme0n1}"
 SD_DEV="${SD_DEV:-/dev/mmcblk0}"
 
 BOOT_MNT="/mnt/pi-boot"
@@ -79,30 +78,62 @@ cat << EOF > "${BOOT_MNT}/firstrun.sh"
 #!/bin/bash
 set -e
 
-NVME_DEV="${NVME_DEV}"
-NVME_PART="\${NVME_DEV}p1"
 BOOT_DIR="/boot/firmware"
 [ ! -d "\$BOOT_DIR" ] && BOOT_DIR="/boot"
 
-# 1. Wipe and partition the NVMe drive as a single ext4 root partition
-wipefs -a "\$NVME_DEV"
-parted -s "\$NVME_DEV" mklabel gpt
-parted -s "\$NVME_DEV" mkpart primary ext4 0% 100%
-partprobe "\$NVME_DEV"
-sleep 2
-mkfs.ext4 -F -L rootfs "\$NVME_PART"
+find_target_disk() {
+  local dev type tran
+  local -a candidates=()
 
-# 2. Mount NVMe and clone the current root filesystem
+  while read -r dev type tran; do
+    [ "\$type" = "disk" ] || continue
+    case "\$tran" in
+      nvme|usb) ;;
+      *) continue ;;
+    esac
+    candidates+=("\$dev")
+  done < <(lsblk -dnpo NAME,TYPE,TRAN)
+
+  if [ "\${#candidates[@]}" -ne 1 ]; then
+    echo "Expected exactly one NVMe or USB disk; found \${#candidates[@]}." >&2
+    printf 'Candidate: %s\\n' "\${candidates[@]}" >&2
+    return 1
+  fi
+
+  if lsblk -nrpo MOUNTPOINT "\${candidates[0]}" | grep -q '[^[:space:]]'; then
+    echo "Target disk \${candidates[0]} has mounted filesystems; refusing to erase it." >&2
+    return 1
+  fi
+
+  printf '%s\\n' "\${candidates[0]}"
+}
+
+TARGET_DEV=\$(find_target_disk)
+case "\$TARGET_DEV" in
+  /dev/nvme*|/dev/mmcblk*) TARGET_PART="\${TARGET_DEV}p1" ;;
+  *) TARGET_PART="\${TARGET_DEV}1" ;;
+esac
+echo "Using unmounted target disk \$TARGET_DEV"
+
+# 1. Wipe and partition the selected disk as a single ext4 root partition
+wipefs -a "\$TARGET_DEV"
+parted -s "\$TARGET_DEV" mklabel gpt
+parted -s "\$TARGET_DEV" mkpart primary ext4 0% 100%
+partprobe "\$TARGET_DEV"
+sleep 2
+mkfs.ext4 -F -L rootfs "\$TARGET_PART"
+
+# 2. Mount the target disk and clone the current root filesystem
 mkdir -p /mnt/nvme
-mount "\$NVME_PART" /mnt/nvme
+mount "\$TARGET_PART" /mnt/nvme
 rsync -axHAWXS --numeric-ids --info=progress2 \\
   --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \\
   --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' \\
   --exclude='/media/*' --exclude='/lost+found' / /mnt/nvme/
 
 # 3. Get the new NVMe PARTUUID and update fstab on the NVMe drive
-NVME_PARTUUID=\$(blkid -s PARTUUID -o value "\$NVME_PART")
-sed -i "s|PARTUUID=[^ ]*  */  *|PARTUUID=\${NVME_PARTUUID}  /  |" /mnt/nvme/etc/fstab
+TARGET_PARTUUID=\$(blkid -s PARTUUID -o value "\$TARGET_PART")
+sed -i "s|PARTUUID=[^ ]*  */  *|PARTUUID=\${TARGET_PARTUUID}  /  |" /mnt/nvme/etc/fstab
 
 # 4. Create Stage 2 script (runs after reboot once NVMe is root & online)
 cat << 'STAGE2' > /mnt/nvme/usr/local/sbin/setup-stage2.sh
@@ -113,14 +144,51 @@ export DEBIAN_FRONTEND=noninteractive
 TARGET_USER="${TARGET_USER}"
 SD_DEV="${SD_DEV}"
 SD_SWAP_PART="\${SD_DEV}p2"
+SKIP_WINE=0
+WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
+
+if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
+  PI_MODEL=\$(tr -d '\\0' < /proc/device-tree/model 2>/dev/null || true)
+  case "\$PI_MODEL" in
+    *"Raspberry Pi 5"*)
+      BOOT_CONFIG="/boot/firmware/config.txt"
+      [ -f "\$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
+      if [ ! -f "\$BOOT_CONFIG" ]; then
+        echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
+        SKIP_WINE=1
+      elif [ -e "\$WINE_KERNEL_SWITCH_MARKER" ]; then
+        echo "The Pi 5 remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
+        SKIP_WINE=1
+      else
+        printf '\\n[pi5]\\nkernel=kernel8.img\\n' >> "\$BOOT_CONFIG"
+        touch "\$WINE_KERNEL_SWITCH_MARKER"
+        sync
+        echo "Switching the Pi 5 to its 4 KB kernel before installing Wine (x64); rebooting."
+        reboot
+        exit 0
+      fi
+      ;;
+    *)
+      echo "The 16 KB kernel is incompatible with Wine (x64); skipping Wine installation." >&2
+      SKIP_WINE=1
+      ;;
+  esac
+fi
 
 # Disable default swapfile/zram swap services so we swap to the SD partition
 systemctl stop dphys-swapfile.service 2>/dev/null || true
 systemctl disable dphys-swapfile.service 2>/dev/null || true
 
-# Delete old SD root partition (partition 2) and recreate it to fill the SD card
-parted -s "\$SD_DEV" rm 2
-parted -s "\$SD_DEV" mkpart primary linux-swap 513MiB 100%
+# Replace the old SD root partition with swap, starting after the boot partition
+SD_SWAP_START=\$(parted -m -s "\$SD_DEV" unit MiB print | awk -F: '\$1 == "1" { print \$3 }')
+if [ -z "\$SD_SWAP_START" ]; then
+  echo "Could not determine the end of SD boot partition 1 on \$SD_DEV." >&2
+  exit 1
+fi
+if parted -m -s "\$SD_DEV" print | awk -F: '\$1 == "2" { found = 1 } END { exit !found }'; then
+  parted -s "\$SD_DEV" rm 2
+fi
+parted -s "\$SD_DEV" mkpart primary linux-swap "\$SD_SWAP_START" 100%
 partprobe "\$SD_DEV"
 sleep 2
 
@@ -144,6 +212,7 @@ apt-get install -y --no-install-recommends \\
   vim \\
   nvme-cli \\
   gparted \\
+  synaptic \\
   vlc \\
   mesa-vulkan-drivers
 
@@ -161,6 +230,11 @@ Architectures: arm64
 Signed-By: /etc/apt/keyrings/docker.asc
 DOCKERREPO
 
+# Add the official Waydroid repository for Debian Trixie
+curl -fsSL https://repo.waydro.id -o /tmp/waydroid-repo.sh
+bash /tmp/waydroid-repo.sh trixie
+rm -f /tmp/waydroid-repo.sh
+
 # Install Docker Engine, CLI, Buildx, and Compose plugins
 apt-get update
 apt-get install -y \\
@@ -168,7 +242,8 @@ apt-get install -y \\
   docker-ce-cli \\
   containerd.io \\
   docker-buildx-plugin \\
-  docker-compose-plugin
+  docker-compose-plugin \\
+  waydroid
 
 systemctl enable docker
 systemctl start docker
@@ -177,6 +252,9 @@ usermod -aG docker "\$TARGET_USER"
 # Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
 su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
+if [ "\$SKIP_WINE" -eq 0 ]; then
+  su - "\$TARGET_USER" -c '~/pi-apps/manage install "Wine (x64)"'
+fi
 
 apt-get clean
 
@@ -191,12 +269,13 @@ chmod +x /mnt/nvme/usr/local/sbin/setup-stage2.sh
 # 5. Register one-shot systemd service on NVMe OS
 cat << 'SERVICE' > /mnt/nvme/etc/systemd/system/setup-stage2.service
 [Unit]
-Description=Convert SD card to swap and install Docker and Steam
+Description=Convert SD card to swap and install configured applications
 After=local-fs.target network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=infinity
 ExecStart=/usr/local/sbin/setup-stage2.sh
 
 [Install]
@@ -208,7 +287,7 @@ ln -sf /etc/systemd/system/setup-stage2.service /mnt/nvme/etc/systemd/system/mul
 umount /mnt/nvme
 
 # 6. Point cmdline.txt to NVMe root and remove firstrun trigger
-sed -i "s|root=PARTUUID=[^ ]*|root=PARTUUID=\${NVME_PARTUUID}|" "\${BOOT_DIR}/cmdline.txt"
+sed -i "s|root=PARTUUID=[^ ]*|root=PARTUUID=\${TARGET_PARTUUID}|" "\${BOOT_DIR}/cmdline.txt"
 sed -i 's| systemd.run=[^ ]*||g; s| systemd.run_success_action=[^ ]*||g; s| systemd.unit=[^ ]*||g' "\${BOOT_DIR}/cmdline.txt"
 
 rm -f "\${BOOT_DIR}/firstrun.sh"
