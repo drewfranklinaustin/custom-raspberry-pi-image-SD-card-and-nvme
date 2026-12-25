@@ -1,6 +1,12 @@
 name: Build Raspberry Pi image
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-image.yml
+      - build-image.sh
   workflow_dispatch:
 
 permissions:
