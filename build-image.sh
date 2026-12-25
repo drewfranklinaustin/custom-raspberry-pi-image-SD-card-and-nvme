@@ -149,18 +149,18 @@ WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
 PROGRESS_FILE="/var/lib/setup-stage2/progress"
 
 write_progress() {
-  local state="$1" percent="$2" message="$3"
+  local state="\$1" percent="\$2" message="\$3"
   mkdir -p /var/lib/setup-stage2
-  printf '%s\t%s\t%s\n' "$state" "$percent" "$message" > "${PROGRESS_FILE}.tmp"
-  chmod 0644 "${PROGRESS_FILE}.tmp"
-  mv -f "${PROGRESS_FILE}.tmp" "$PROGRESS_FILE"
+  printf '%s\t%s\t%s\n' "\$state" "\$percent" "\$message" > "\${PROGRESS_FILE}.tmp"
+  chmod 0644 "\${PROGRESS_FILE}.tmp"
+  mv -f "\${PROGRESS_FILE}.tmp" "\$PROGRESS_FILE"
 }
 
 report_failure() {
-  local status=$?
+  local status=\$?
   trap - EXIT
-  if [ "$status" -ne 0 ]; then
-    write_progress failed 100 "Setup failed (exit ${status}); inspect journalctl -u setup-stage2.service."
+  if [ "\$status" -ne 0 ]; then
+    write_progress failed 100 "Setup failed (exit \${status}); inspect journalctl -u setup-stage2.service."
   fi
 }
 trap report_failure EXIT
@@ -171,9 +171,9 @@ set +e
 
 PROGRESS_FILE="/var/lib/setup-stage2/progress"
 while ! command -v zenity >/dev/null 2>&1; do
-  if [ -r "$PROGRESS_FILE" ]; then
-    IFS=$'\t' read -r state _ _ < "$PROGRESS_FILE"
-    [ "$state" = failed ] && exit 0
+  if [ -r "\$PROGRESS_FILE" ]; then
+    IFS=\$'\t' read -r state _ _ < "\$PROGRESS_FILE"
+    [ "\$state" = failed ] && exit 0
   fi
   sleep 2
 done
@@ -184,20 +184,20 @@ done
     state=running
     percent=0
     message="Waiting for system setup to start."
-    if [ -r "$PROGRESS_FILE" ]; then
-      IFS=$'\t' read -r state percent message < "$PROGRESS_FILE"
+    if [ -r "\$PROGRESS_FILE" ]; then
+      IFS=\$'\t' read -r state percent message < "\$PROGRESS_FILE"
     fi
-    if [ "$message" != "$last_message" ]; then
-      printf '# %s\n' "$message"
-      last_message="$message"
+    if [ "\$message" != "\$last_message" ]; then
+      printf '# %s\n' "\$message"
+      last_message="\$message"
     fi
-    case "$state" in
+    case "\$state" in
       complete|failed)
         printf '100\n'
         break
         ;;
       *)
-        printf '%s\n' "$percent"
+        printf '%s\n' "\$percent"
         ;;
     esac
     sleep 3
@@ -205,11 +205,11 @@ done
 } | zenity --progress --title="Raspberry Pi setup" --text="Preparing first-boot setup..." \
   --percentage=0 --no-cancel --auto-close --width=500
 
-if [ -r "$PROGRESS_FILE" ]; then
-  IFS=$'\t' read -r state _ message < "$PROGRESS_FILE"
-  if [ "$state" = failed ]; then
+if [ -r "\$PROGRESS_FILE" ]; then
+  IFS=\$'\t' read -r state _ message < "\$PROGRESS_FILE"
+  if [ "\$state" = failed ]; then
     zenity --error --title="Setup failed" \
-      --text="$message
+      --text="\$message
 Inspect the setup log with: sudo journalctl -u setup-stage2.service"
   fi
 fi
