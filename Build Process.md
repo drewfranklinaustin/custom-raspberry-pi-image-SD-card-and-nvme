@@ -1,8 +1,8 @@
-# Custom Raspberry Pi OS Trixie Image (NVMe Root + SD Card Swap + Docker + Steam + Waydroid + Wine)
+# Custom Raspberry Pi OS Trixie Image (NVMe Root + SD Card Swap + Docker + Steam + Waydroid + Wine + QEMU)
 
 > **Note:** Written with AI.
 
-This guide builds a single reusable **64-bit Raspberry Pi OS (Debian 13 Trixie) Desktop** image that boots from an SD card, migrates the root filesystem (`/`) to an NVMe drive on first boot, converts the remaining SD card space into a swap partition on the second boot, pre-configures headless access, and automatically installs **Docker Engine**, recommended utilities including Synaptic, **Waydroid**, the **full Steam client** (via Box86/Box64), and **Wine (x64)** via Pi-Apps.
+This guide builds a single reusable **64-bit Raspberry Pi OS (Debian 13 Trixie) Desktop** image that boots from an SD card, migrates the root filesystem (`/`) to an NVMe drive on first boot, converts the remaining SD card space into a swap partition on the second boot, pre-configures headless access, and automatically installs **Docker Engine**, recommended utilities including Synaptic, **Waydroid**, **QEMU** (x86 system and user-mode emulation), **Box86**, **Box64**, the **full Steam client**, and **Wine (x64)** via Pi-Apps.
 
 The automated `build-image.sh` first-boot setup supports either a native NVMe disk or an NVMe in a USB enclosure. It proceeds only when exactly one NVMe/USB disk is detected and it has no mounted filesystems. Disconnect other USB storage before first boot; the selected disk is erased. On its second stage, it replaces the SD card's old root partition with swap beginning at the end of the boot partition.
 
@@ -47,7 +47,7 @@ sudo mkdir -p /mnt/pi-boot
 sudo mount "${LOOP_DEV}p1" /mnt/pi-boot
 
 2. **Write the two-stage `firstrun.sh` script directly to `/mnt/pi-boot/firstrun.sh`:**
-   *(Stage 2 runs on the NVMe drive once network access is online, sets up SD swap, installs Docker Engine + recommended `apt` packages including Synaptic and Waydroid, installs Steam and Wine (x64) via Pi-Apps/Box64, and reboots. On a Pi 5 using a 16 KB kernel, it first switches to the 4 KB kernel and reboots.)*
+   *(Stage 2 runs on the NVMe drive once network access is online, sets up SD swap, installs Docker Engine + recommended `apt` packages including Synaptic, Waydroid, and QEMU, explicitly installs Box86 and Box64 before Steam, then installs Wine (x64) via Pi-Apps and reboots. Any Pi model using a 16 KB kernel first switches to `kernel8.img` and reboots before Wine installation.)*
 
 sudo tee /mnt/pi-boot/firstrun.sh > /dev/null << 'EOF'
 #!/bin/bash
@@ -93,31 +93,26 @@ SKIP_WINE=0
 WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
 
 if [ "$(getconf PAGE_SIZE)" = "16384" ]; then
-  PI_MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)
-  case "$PI_MODEL" in
-    *"Raspberry Pi 5"*)
-      BOOT_CONFIG="/boot/firmware/config.txt"
-      [ -f "$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
-      if [ ! -f "$BOOT_CONFIG" ]; then
-        echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
-        SKIP_WINE=1
-      elif [ -e "$WINE_KERNEL_SWITCH_MARKER" ]; then
-        echo "The Pi 5 remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
-        SKIP_WINE=1
-      else
-        printf '\n[pi5]\nkernel=kernel8.img\n' >> "$BOOT_CONFIG"
-        touch "$WINE_KERNEL_SWITCH_MARKER"
-        sync
-        echo "Switching the Pi 5 to its 4 KB kernel before installing Wine (x64); rebooting."
-        reboot
-        exit 0
-      fi
-      ;;
-    *)
-      echo "The 16 KB kernel is incompatible with Wine (x64); skipping Wine installation." >&2
-      SKIP_WINE=1
-      ;;
-  esac
+  BOOT_DIR="/boot/firmware"
+  [ -d "$BOOT_DIR" ] || BOOT_DIR="/boot"
+  BOOT_CONFIG="$BOOT_DIR/config.txt"
+  if [ ! -f "$BOOT_CONFIG" ]; then
+    echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  elif [ ! -f "$BOOT_DIR/kernel8.img" ]; then
+    echo "Cannot find the 4 KB kernel image; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  elif [ -e "$WINE_KERNEL_SWITCH_MARKER" ]; then
+    echo "The system remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  else
+    printf '\n[all]\nkernel=kernel8.img\n' >> "$BOOT_CONFIG"
+    touch "$WINE_KERNEL_SWITCH_MARKER"
+    sync
+    echo "Switching to the 4 KB kernel before installing Wine (x64); rebooting."
+    reboot
+    exit 0
+  fi
 fi
 
 Disable default swapfile/zram swap services if active so we swap to the SD partition
@@ -156,7 +151,10 @@ apt-get install -y --no-install-recommends \
   gparted \
   synaptic \
   vlc \
-  mesa-vulkan-drivers
+  mesa-vulkan-drivers \
+  qemu-system-x86 \
+  qemu-user-static \
+  binfmt-support
 
 Add Docker's official GPG key and Debian Trixie ARM64 repository
 
@@ -191,9 +189,10 @@ systemctl enable docker
 systemctl start docker
 usermod -aG docker "$TARGET_USER"
 
-Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
-
+Install Box86, Box64, Steam, and Wine through Pi-Apps as the target user
 su - "$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
+su - "$TARGET_USER" -c '~/pi-apps/manage install "Box86"'
+su - "$TARGET_USER" -c '~/pi-apps/manage install "Box64"'
 su - "$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
 if [ "$SKIP_WINE" -eq 0 ]; then
   su - "$TARGET_USER" -c '~/pi-apps/manage install "Wine (x64)"'
@@ -313,12 +312,13 @@ xz -v -T0 /home/pi/Downloads/raspios-trixie-arm64.img
 
 ## 8. Post-Boot Verification
 
-Insert the microSD card and NVMe drive into your Raspberry Pi and power it on. Because Stage 2 downloads Docker Engine, Box86/Box64, and Steam before automatically rebooting a final time, wait **8 to 12 minutes**, then SSH in and run:
+Insert the microSD card and NVMe drive into your Raspberry Pi and power it on. Because Stage 2 downloads Docker Engine, QEMU, Box86/Box64, Steam, and Wine (when supported) before automatically rebooting a final time, wait **8 to 12 minutes**, then SSH in and run:
 
 lsblk -f
 swapon --show
 docker run --rm hello-world
-command -v steam box64 wine waydroid synaptic
+command -v steam box86 box64 qemu-system-x86_64 qemu-aarch64-static waydroid synaptic
+command -v wine  # Wine is skipped on unsupported 16 KB kernels
 
 Waydroid is installed, but starting Android also requires compatible binder support in the Raspberry Pi kernel. Once confirmed, initialize it with `sudo waydroid init`.
 
@@ -328,4 +328,5 @@ Confirm the final layout and services match:
 * **`/dev/mmcblk0p2`** active as `[SWAP]` (`swap`)
 * **Docker** runs `hello-world` without `sudo`
 * **Steam** is available from the Desktop menu (**Games → Steam**) or via `/usr/local/bin/steam`
+* **QEMU** provides the `qemu-system-x86_64` and `qemu-aarch64-static` emulators
 

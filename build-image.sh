@@ -148,31 +148,26 @@ SKIP_WINE=0
 WINE_KERNEL_SWITCH_MARKER="/var/lib/setup-stage2-wine-kernel-switch-attempted"
 
 if [ "\$(getconf PAGE_SIZE)" = "16384" ]; then
-  PI_MODEL=\$(tr -d '\\0' < /proc/device-tree/model 2>/dev/null || true)
-  case "\$PI_MODEL" in
-    *"Raspberry Pi 5"*)
-      BOOT_CONFIG="/boot/firmware/config.txt"
-      [ -f "\$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
-      if [ ! -f "\$BOOT_CONFIG" ]; then
-        echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
-        SKIP_WINE=1
-      elif [ -e "\$WINE_KERNEL_SWITCH_MARKER" ]; then
-        echo "The Pi 5 remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
-        SKIP_WINE=1
-      else
-        printf '\\n[pi5]\\nkernel=kernel8.img\\n' >> "\$BOOT_CONFIG"
-        touch "\$WINE_KERNEL_SWITCH_MARKER"
-        sync
-        echo "Switching the Pi 5 to its 4 KB kernel before installing Wine (x64); rebooting."
-        reboot
-        exit 0
-      fi
-      ;;
-    *)
-      echo "The 16 KB kernel is incompatible with Wine (x64); skipping Wine installation." >&2
-      SKIP_WINE=1
-      ;;
-  esac
+  BOOT_DIR="/boot/firmware"
+  [ -d "\$BOOT_DIR" ] || BOOT_DIR="/boot"
+  BOOT_CONFIG="\$BOOT_DIR/config.txt"
+  if [ ! -f "\$BOOT_CONFIG" ]; then
+    echo "Cannot find Raspberry Pi boot config; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  elif [ ! -f "\$BOOT_DIR/kernel8.img" ]; then
+    echo "Cannot find the 4 KB kernel image; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  elif [ -e "\$WINE_KERNEL_SWITCH_MARKER" ]; then
+    echo "The system remains on a 16 KB kernel after switching; skipping Wine (x64)." >&2
+    SKIP_WINE=1
+  else
+    printf '\\n[all]\\nkernel=kernel8.img\\n' >> "\$BOOT_CONFIG"
+    touch "\$WINE_KERNEL_SWITCH_MARKER"
+    sync
+    echo "Switching to the 4 KB kernel before installing Wine (x64); rebooting."
+    reboot
+    exit 0
+  fi
 fi
 
 # Disable default swapfile/zram swap services so we swap to the SD partition
@@ -214,7 +209,10 @@ apt-get install -y --no-install-recommends \\
   gparted \\
   synaptic \\
   vlc \\
-  mesa-vulkan-drivers
+  mesa-vulkan-drivers \\
+  qemu-system-x86 \\
+  qemu-user-static \\
+  binfmt-support
 
 # Add Docker's official GPG key and Debian Trixie ARM64 repository
 install -m 0755 -d /etc/apt/keyrings
@@ -249,8 +247,10 @@ systemctl enable docker
 systemctl start docker
 usermod -aG docker "\$TARGET_USER"
 
-# Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
+# Install Box86, Box64, Steam, and Wine through Pi-Apps as the target user
 su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
+su - "\$TARGET_USER" -c '~/pi-apps/manage install "Box86"'
+su - "\$TARGET_USER" -c '~/pi-apps/manage install "Box64"'
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
 if [ "\$SKIP_WINE" -eq 0 ]; then
   su - "\$TARGET_USER" -c '~/pi-apps/manage install "Wine (x64)"'
