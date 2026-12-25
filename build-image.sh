@@ -149,9 +149,16 @@ SD_SWAP_PART="\${SD_DEV}p2"
 systemctl stop dphys-swapfile.service 2>/dev/null || true
 systemctl disable dphys-swapfile.service 2>/dev/null || true
 
-# Delete old SD root partition (partition 2) and recreate it to fill the SD card
-parted -s "\$SD_DEV" rm 2
-parted -s "\$SD_DEV" mkpart primary linux-swap 513MiB 100%
+# Replace the old SD root partition with swap, starting after the boot partition
+SD_SWAP_START=\$(parted -m -s "\$SD_DEV" unit MiB print | awk -F: '\$1 == "1" { print \$3 }')
+if [ -z "\$SD_SWAP_START" ]; then
+  echo "Could not determine the end of SD boot partition 1 on \$SD_DEV." >&2
+  exit 1
+fi
+if parted -m -s "\$SD_DEV" print | awk -F: '\$1 == "2" { found = 1 } END { exit !found }'; then
+  parted -s "\$SD_DEV" rm 2
+fi
+parted -s "\$SD_DEV" mkpart primary linux-swap "\$SD_SWAP_START" 100%
 partprobe "\$SD_DEV"
 sleep 2
 

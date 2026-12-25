@@ -4,7 +4,7 @@
 
 This guide builds a single reusable **64-bit Raspberry Pi OS (Debian 13 Trixie) Desktop** image that boots from an SD card, migrates the root filesystem (`/`) to an NVMe drive on first boot, converts the remaining SD card space into a swap partition on the second boot, pre-configures headless access, and automatically installs **Docker Engine**, recommended utilities, and the **full Steam client** (via Box86/Box64).
 
-The automated `build-image.sh` first-boot setup supports either a native NVMe disk or an NVMe in a USB enclosure. It proceeds only when exactly one NVMe/USB disk is detected and it has no mounted filesystems. Disconnect other USB storage before first boot; the selected disk is erased.
+The automated `build-image.sh` first-boot setup supports either a native NVMe disk or an NVMe in a USB enclosure. It proceeds only when exactly one NVMe/USB disk is detected and it has no mounted filesystems. Disconnect other USB storage before first boot; the selected disk is erased. On its second stage, it replaces the SD card's old root partition with swap beginning at the end of the boot partition.
 
 ---
 
