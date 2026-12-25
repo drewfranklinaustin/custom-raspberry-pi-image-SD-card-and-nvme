@@ -242,7 +242,7 @@ sudo umount /mnt/pi-root
 Strip the default SD-card resizer and append the `systemd.run` trigger so `firstrun.sh` runs on first boot:
 
 sudo sed -i 's| init=/usr/lib/raspberrypi-sys-mods/firstboot||g; s| init=/usr/lib/raspi-config/init_resize.sh||g' /mnt/pi-boot/cmdline.txt
-sudo sed -i 's|$| systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' /mnt/pi-boot/cmdline.txt
+sudo sed -i 's|$| systemd.run=/boot/firmware/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' /mnt/pi-boot/cmdline.txt
 
 Verify that `/mnt/pi-boot/cmdline.txt` is still **one continuous line**:
 

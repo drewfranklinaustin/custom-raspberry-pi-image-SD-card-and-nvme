@@ -149,12 +149,12 @@ apt-get install -y --no-install-recommends \\
 
 # Add Docker's official GPG key and Debian Trixie ARM64 repository
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://docker.com -o /etc/apt/keyrings/docker.asc
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
 
 cat << 'DOCKERREPO' > /etc/apt/sources.list.d/docker.sources
 Types: deb
-URIs: https://docker.com
+URIs: https://download.docker.com/linux/debian
 Suites: trixie
 Components: stable
 Architectures: arm64
@@ -175,7 +175,7 @@ systemctl start docker
 usermod -aG docker "\$TARGET_USER"
 
 # Install Pi-Apps and full x86_64 Steam (with Box86/Box64) as the target user
-su - "\$TARGET_USER" -c 'wget -qO- https://githubusercontent.com | bash'
+su - "\$TARGET_USER" -c 'wget -qO- https://raw.githubusercontent.com/Botspot/pi-apps/master/install | bash'
 su - "\$TARGET_USER" -c '~/pi-apps/manage install "Steam"'
 
 apt-get clean
@@ -259,7 +259,7 @@ fi
 # ==============================================================================
 echo ">>> Patching cmdline.txt..."
 sed -i 's| init=/usr/lib/raspberrypi-sys-mods/firstboot||g; s| init=/usr/lib/raspi-config/init_resize.sh||g' "${BOOT_MNT}/cmdline.txt"
-sed -i 's|$| systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' "${BOOT_MNT}/cmdline.txt"
+sed -i 's|$| systemd.run=/boot/firmware/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target|' "${BOOT_MNT}/cmdline.txt"
 
 # ==============================================================================
 # 6. Detach Loop Device & Re-Compress for Raspberry Pi Imager
