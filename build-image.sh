@@ -180,22 +180,66 @@ systemctl stop dphys-swapfile.service 2>/dev/null || true
 systemctl disable dphys-swapfile.service 2>/dev/null || true
 
 # Replace the old SD root partition with swap, starting after the boot partition
-SD_SWAP_START=\$(parted -m -s "\$SD_DEV" unit MiB print | awk -F: '\$1 == "1" { print \$3 }')
+SD_PARTITION_TABLE=\$(parted -m -s "\$SD_DEV" unit MiB print)
+SD_SWAP_START=\$(printf '%s\\n' "\$SD_PARTITION_TABLE" | awk -F: '\$1 == "1" { print \$3 }')
 if [ -z "\$SD_SWAP_START" ]; then
   echo "Could not determine the end of SD boot partition 1 on \$SD_DEV." >&2
   exit 1
 fi
-if parted -m -s "\$SD_DEV" print | awk -F: '\$1 == "2" { found = 1 } END { exit !found }'; then
-  parted -s "\$SD_DEV" rm 2
+
+SD_SWAP_TYPE=""
+if [ -b "\$SD_SWAP_PART" ]; then
+  SD_SWAP_TYPE=\$(blkid -s TYPE -o value "\$SD_SWAP_PART" 2>/dev/null || true)
 fi
-parted -s "\$SD_DEV" mkpart primary linux-swap "\$SD_SWAP_START" 100%
-partprobe "\$SD_DEV"
-sleep 2
+SD_SWAP_LAYOUT_OK=\$(printf '%s\\n' "\$SD_PARTITION_TABLE" | awk -F: '
+  NR == 1 { disk_end = \$2; sub(/MiB$/, "", disk_end) }
+  \$1 == "1" { boot_end = \$3; sub(/MiB$/, "", boot_end) }
+  \$1 == "2" {
+    swap_start = \$2
+    swap_end = \$3
+    sub(/MiB$/, "", swap_start)
+    sub(/MiB$/, "", swap_end)
+  }
+  END {
+    if (boot_end != "" && swap_start != "" && swap_end != "" &&
+        swap_start + 0 >= boot_end + 0 &&
+        swap_start - boot_end <= 1 &&
+        disk_end - swap_end >= 0 && disk_end - swap_end <= 1)
+      print "yes"
+  }
+')
+
+if [ "\$SD_SWAP_TYPE" = "swap" ] && [ "\$SD_SWAP_LAYOUT_OK" = "yes" ]; then
+  echo "Reusing existing full-size SD swap partition \$SD_SWAP_PART."
+else
+  SD_SWAP_DEV_MM=\$(lsblk -dnro MAJ:MIN "\$SD_SWAP_PART" 2>/dev/null || true)
+  if [ -n "\$SD_SWAP_DEV_MM" ] && findmnt -rn -o MAJ:MIN | grep -Fxq "\$SD_SWAP_DEV_MM"; then
+    echo "SD partition \$SD_SWAP_PART is mounted; refusing to repartition it." >&2
+    exit 1
+  fi
+
+  if [ -n "\$SD_SWAP_TYPE" ]; then
+    SD_SWAP_UUID=\$(blkid -s UUID -o value "\$SD_SWAP_PART")
+    if swapon --noheadings --raw --show=UUID | grep -Fxq "\$SD_SWAP_UUID"; then
+      swapoff "\$SD_SWAP_PART"
+    fi
+  fi
+
+  if parted -m -s "\$SD_DEV" print | awk -F: '\$1 == "2" { found = 1 } END { exit !found }'; then
+    parted -s "\$SD_DEV" rm 2
+  fi
+  parted -s "\$SD_DEV" mkpart primary linux-swap "\$SD_SWAP_START" 100%
+  partprobe "\$SD_DEV"
+  sleep 2
+  mkswap -L sd-swap "\$SD_SWAP_PART"
+fi
 
 # Format as swap, add to fstab, and activate
-mkswap -L sd-swap "\$SD_SWAP_PART"
 SWAP_UUID=\$(blkid -s UUID -o value "\$SD_SWAP_PART")
-echo "UUID=\${SWAP_UUID} none swap sw,pri=10 0 0" >> /etc/fstab
+SWAP_FSTAB_ENTRY="UUID=\${SWAP_UUID} none swap sw,pri=10 0 0"
+if ! grep -Fqx "\$SWAP_FSTAB_ENTRY" /etc/fstab; then
+  echo "\$SWAP_FSTAB_ENTRY" >> /etc/fstab
+fi
 swapon -a
 
 # Install base prerequisites and recommended utilities
