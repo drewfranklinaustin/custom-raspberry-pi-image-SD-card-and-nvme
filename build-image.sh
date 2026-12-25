@@ -5,7 +5,7 @@ set -euo pipefail
 # Configuration (override via environment variables or edit defaults below)
 # ==============================================================================
 WORK_DIR="${WORK_DIR:-$HOME/Downloads}"
-IMG_URL="${IMG_URL:-https://raspberrypi.com}"
+IMG_URL="${IMG_URL:-https://downloads.raspberrypi.com/raspios_arm64/images/raspios_arm64-2026-12-24/2026-12-24-raspios-trixie-arm64.img.xz}"
 IMG_NAME="${IMG_NAME:-raspios-trixie-arm64}"
 
 TARGET_USER="${TARGET_USER:-pi}"
