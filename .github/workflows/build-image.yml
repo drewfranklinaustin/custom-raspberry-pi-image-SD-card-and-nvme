@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install build dependencies
         run: |
@@ -33,7 +33,7 @@ jobs:
         run: sudo env IMG_URL="$IMG_URL" IMG_NAME="$IMG_NAME" WORK_DIR="$WORK_DIR" bash ./build-image.sh
 
       - name: Upload built image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: raspios-trixie-arm64
           path: ${{ runner.temp }}/raspios-build/raspios-trixie-arm64.img.xz
