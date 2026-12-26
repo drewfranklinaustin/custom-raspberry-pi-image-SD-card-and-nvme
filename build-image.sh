@@ -145,10 +145,44 @@ exec > >(tee -a /var/log/setup-stage2.log) 2>&1
 export DEBIAN_FRONTEND=noninteractive
 
 TARGET_USER="${TARGET_USER}"
+USER_UID=\$(id -u "\$TARGET_USER")
 
 echo ">>> Starting Stage 2 setup on NVMe root..."
 
-# Detect which disk holds /boot/firmware (the SD card)
+# Wait up to 60s for the desktop session so the graphical progress bar can display
+for i in \$(seq 1 60); do
+  if [ -S /tmp/.X11-unix/X0 ] || [ -S "/run/user/\${USER_UID}/wayland-0" ]; then
+    break
+  fi
+  sleep 1
+done
+
+# Create a named pipe for driving the Zenity progress bar safely
+PROGRESS_FIFO="/tmp/stage2-progress.fifo"
+rm -f "\$PROGRESS_FIFO"
+mkfifo "\$PROGRESS_FIFO"
+chmod 666 "\$PROGRESS_FIFO"
+
+# Launch Zenity in the background if a display is available (non-fatal if headless)
+if [ -S /tmp/.X11-unix/X0 ] || [ -S "/run/user/\${USER_UID}/wayland-0" ]; then
+  sudo -u "\$TARGET_USER" DISPLAY=:0 XDG_RUNTIME_DIR="/run/user/\${USER_UID}" \
+    zenity --progress --title="Raspberry Pi NVMe Setup (Stage 2)" \
+    --text="Initializing setup..." --percentage=0 --auto-close --no-cancel --width=420 < "\$PROGRESS_FIFO" &
+  ZENITY_PID=\$!
+else
+  cat "\$PROGRESS_FIFO" >/dev/null &
+  ZENITY_PID=\$!
+fi
+
+# Open FIFO on file descriptor 3 so it stays open across all steps
+exec 3>"\$PROGRESS_FIFO"
+update_progress() {
+  echo "\$1" >&3
+  echo "# \$2" >&3
+}
+
+# --- Step 1: Convert SD Partition 2 to Swap ---
+update_progress 10 "Converting SD card partition 2 to swap..."
 BOOT_MNT="/boot/firmware"
 [ ! -d "\$BOOT_MNT" ] && BOOT_MNT="/boot"
 BOOT_PART=\$(findmnt -n -o SOURCE "\$BOOT_MNT")
@@ -159,15 +193,12 @@ case "\$SD_DEV" in
   *) SD_SWAP_PART="\${SD_DEV}2" ;;
 esac
 
-# Disable default swapfile/zram swap services so swap lives exclusively on the SD card
 systemctl stop dphys-swapfile.service 2>/dev/null || true
 systemctl disable dphys-swapfile.service 2>/dev/null || true
 systemctl stop rpi-zram-swap.service 2>/dev/null || true
 systemctl disable rpi-zram-swap.service 2>/dev/null || true
 
-# Expand and format the old SD root partition (partition 2) as swap without touching partition 1
 if [ -b "\$SD_SWAP_PART" ] && ! findmnt -rn -S "\$SD_SWAP_PART" >/dev/null; then
-  echo ">>> Expanding and formatting \$SD_SWAP_PART as swap..."
   echo ', +' | sfdisk --no-reread -N 2 "\$SD_DEV" || true
   partx -u "\$SD_DEV" || true
   sleep 2
@@ -181,8 +212,8 @@ else
   echo "WARNING: \$SD_SWAP_PART not found or still mounted; skipping SD swap setup." >&2
 fi
 
-# Install base prerequisites and recommended utilities
-echo ">>> Installing base packages..."
+# --- Step 2: Install Base Packages ---
+update_progress 25 "Installing system utilities and Vulkan drivers..."
 apt-get update
 apt-get install -y --no-install-recommends \\
   ca-certificates \\
@@ -200,8 +231,8 @@ apt-get install -y --no-install-recommends \\
   vlc \\
   mesa-vulkan-drivers
 
-# Add Docker's official GPG key and Debian Trixie ARM64 repository
-echo ">>> Configuring Docker repository..."
+# --- Step 3: Add Docker & Waydroid Repositories ---
+update_progress 45 "Adding Docker and Waydroid repositories..."
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://docker.com -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
@@ -215,14 +246,12 @@ Architectures: arm64
 Signed-By: /etc/apt/keyrings/docker.asc
 DOCKERREPO
 
-# Add the official Waydroid repository for Debian Trixie
-echo ">>> Configuring Waydroid repository..."
 curl -fsSL https://waydro.id -o /tmp/waydroid-repo.sh
 bash /tmp/waydroid-repo.sh trixie
 rm -f /tmp/waydroid-repo.sh
 
-# Install Docker Engine, CLI, Buildx, Compose plugins, and Waydroid
-echo ">>> Installing Docker and Waydroid..."
+# --- Step 4: Install Docker & Waydroid ---
+update_progress 60 "Installing Docker Engine and Waydroid..."
 apt-get update
 apt-get install -y \\
   docker-ce \\
@@ -236,11 +265,13 @@ systemctl enable docker
 systemctl start docker
 usermod -aG docker "\$TARGET_USER"
 
-# Install Pi-Apps, Steam, and Wine (x64) as the target user
-echo ">>> Installing Pi-Apps, Steam, and Wine (x64)..."
+# --- Step 5: Install Pi-Apps & Steam ---
+update_progress 75 "Installing Pi-Apps and Steam (this may take several minutes)..."
 su - "\$TARGET_USER" -c 'wget -qO- https://githubusercontent.com | bash'
 su - "\$TARGET_USER" -c 'DISPLAY=:0 ~/pi-apps/manage install "Steam"'
 
+# --- Step 6: Install Wine (x64) ---
+update_progress 90 "Installing Wine (x64)..."
 if [ "\$(getconf PAGE_SIZE)" = "4096" ]; then
   su - "\$TARGET_USER" -c 'DISPLAY=:0 ~/pi-apps/manage install "Wine (x64)"'
 else
@@ -249,8 +280,12 @@ fi
 
 apt-get clean
 
-# Self-destruct service and script, then reboot into the finished system
-echo ">>> Stage 2 complete! Cleaning up and rebooting..."
+# --- Step 7: Finish & Reboot ---
+update_progress 100 "Setup complete! Rebooting into your new system..."
+sleep 2
+exec 3>&-
+rm -f "\$PROGRESS_FIFO"
+
 systemctl disable setup-stage2.service
 rm -f /etc/systemd/system/setup-stage2.service /usr/local/sbin/setup-stage2.sh
 reboot
