@@ -2,7 +2,7 @@
 
 > **Note:** Written with AI.
 
-This guide builds a single reusable **64-bit Raspberry Pi OS (Debian 13 Trixie) Desktop** image that boots from an SD card, migrates the root filesystem (`/`) to an NVMe drive on first boot, converts the remaining SD card space into a swap partition on the second boot, pre-configures headless access, and automatically installs **Docker Engine**, recommended utilities including Synaptic, **Waydroid**, the **full Steam client** (via Box86/Box64), and **Wine (x64)** via Pi-Apps.
+This guide builds a single reusable **64-bit Raspberry Pi OS (Debian 13 Trixie) Desktop** image that boots from an SD card, migrates the root filesystem (`/`) to an NVMe drive on first boot, converts the remaining SD card space into a swap partition on the second boot, pre-configures headless access, and automatically installs **Docker Engine**, recommended utilities including Synaptic, **Waydroid**, the **full Steam client** (via Pi-Apps), and **Wine (x64)** via Pi-Apps. The automated first-boot script reports NVMe migration progress—including live filesystem-copy progress—under the Plymouth splash when Plymouth is active. Stage 2 also shows a graphical progress window on the desktop; if an individual APT package is unavailable, it retries the remaining packages separately and reports failures rather than silently skipping them.
 
 The automated `build-image.sh` first-boot setup supports either a native NVMe disk or an NVMe in a USB enclosure. It proceeds only when exactly one NVMe/USB disk is detected and it has no mounted filesystems. Disconnect other USB storage before first boot; the selected disk is erased. On its second stage, it replaces the SD card's old root partition with swap beginning at the end of the boot partition.
 
@@ -313,12 +313,14 @@ xz -v -T0 /home/pi/Downloads/raspios-trixie-arm64.img
 
 ## 8. Post-Boot Verification
 
-Insert the microSD card and NVMe drive into your Raspberry Pi and power it on. Because Stage 2 downloads Docker Engine, Box86/Box64, and Steam before automatically rebooting a final time, wait **8 to 12 minutes**, then SSH in and run:
+Insert the microSD card and NVMe drive into your Raspberry Pi and power it on. Stage 2 shows a Zenity progress window when a desktop session is available and automatically reboots after installation. The percentage represents setup milestones, not exact download progress. Headless users can follow the service log instead. If an install fails, the progress window reports the failed items and the service log contains the package output.
 
 lsblk -f
 swapon --show
 docker run --rm hello-world
 command -v steam box64 wine waydroid synaptic
+
+For headless progress or installation diagnostics, run `sudo journalctl -fu setup-stage2.service`.
 
 Waydroid is installed, but starting Android also requires compatible binder support in the Raspberry Pi kernel. Once confirmed, initialize it with `sudo waydroid init`.
 
