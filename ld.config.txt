@@ -1,11 +1,15 @@
-dir.pidroid = /apex/com.android.art/bin/
-dir.pidroid = /system/bin/
-
-[pidroid]
-namespace.default.isolated = false
-namespace.default.visible = true
-namespace.default.search.paths = /apex/com.android.art/lib64
-namespace.default.search.paths += /apex/com.android.i18n/lib64
-namespace.default.search.paths += /apex/com.android.os.statsd/lib64
-namespace.default.search.paths += /apex/com.android.runtime/lib64/bionic
-namespace.default.search.paths += /system/lib64
+namespace.com_android_art.isolated = false
+namespace.com_android_art.visible = true
+namespace.com_android_art.search.paths = /apex/com.android.art/lib64
+namespace.com_android_art.links = default
+namespace.com_android_art.link.default.allow_all_shared_libs = true
+namespace.com_android_i18n.isolated = false
+namespace.com_android_i18n.visible = true
+namespace.com_android_i18n.search.paths = /apex/com.android.i18n/lib64
+namespace.com_android_i18n.links = default
+namespace.com_android_i18n.link.default.allow_all_shared_libs = true
+namespace.com_android_conscrypt.isolated = false
+namespace.com_android_conscrypt.visible = true
+namespace.com_android_conscrypt.search.paths = /apex/com.android.conscrypt/lib64
+namespace.com_android_conscrypt.links = default
+namespace.com_android_conscrypt.link.default.allow_all_shared_libs = true
