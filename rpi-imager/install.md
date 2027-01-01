@@ -1,0 +1,1 @@
+wget -O /tmp/rpi-imager_2.0.12-1_amd64.deb "https://raw.githubusercontent.com/drewfranklinaustin/custom-raspberry-pi-image-SD-card-and-nvme/refs/heads/main/rpi-imager/rpi-imager_2.0.12-1_amd64.deb" && { sudo apt install -y /tmp/rpi-imager_2.0.12-1_amd64.deb; sudo rm -f /tmp/rpi-imager_2.0.12-1_amd64.deb; }
