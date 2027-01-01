@@ -12,6 +12,6 @@ exec "$here/android-run.sh" /system/bin/env \
   ANDROID_ART_ROOT=$art ANDROID_I18N_ROOT=$i18n \
   ANDROID_TZDATA_ROOT=/apex/com.android.tzdata ANDROID_DATA=/data \
   BOOTCLASSPATH=$boot \
-  LD_LIBRARY_PATH=$art/lib64:$i18n/lib64:/apex/com.android.runtime/lib64/bionic:/system/lib64 \
+  LD_LIBRARY_PATH=$art/lib64:$i18n/lib64:/apex/com.android.os.statsd/lib64:/apex/com.android.runtime/lib64/bionic:/system/lib64 \
   $art/bin/dalvikvm64 -Xuse-stderr-logger -Xbootclasspath:$boot \
   -Xnoimage-dex2oat -Xusejit:false -cp "/work/$dex" "$class"
