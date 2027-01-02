@@ -12,7 +12,7 @@ different architectures. `make test` checks that it is running on ARM64.
 Build and install the PiDroid Debian package on 64-bit Raspberry Pi OS:
 
     ./build-deb.sh
-    sudo apt install ./dist/pidroid_0.1.1_arm64.deb
+    sudo apt install ./dist/pidroid_0.1.2_arm64.deb
 
 Use `pidroid help` to see the installed commands. To prepare Android's
 runtime from a Waydroid system image and run the included sample:

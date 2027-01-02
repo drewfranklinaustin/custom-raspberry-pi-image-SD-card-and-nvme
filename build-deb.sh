@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")" && pwd)
-version=${PIDROID_VERSION:-0.1.1}
+version=${PIDROID_VERSION:-0.1.2}
 arch=$(dpkg --print-architecture)
 out_dir=${1:-"$root/dist"}
 

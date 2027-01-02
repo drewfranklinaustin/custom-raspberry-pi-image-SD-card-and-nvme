@@ -56,6 +56,16 @@ fi
 
 v1_mounts=$(findmnt -rn -t cgroup -o TARGET 2>/dev/null || true)
 v2_mounts=$(findmnt -rn -t cgroup2 -o TARGET 2>/dev/null || true)
+active_cmdline=$(cat /proc/cmdline)
+read -r -a active_tokens <<<"$active_cmdline"
+active_unified=0
+active_force=0
+for token in "${active_tokens[@]}"; do
+  case "$token" in
+    systemd.unified_cgroup_hierarchy=0) active_unified=1 ;;
+    SYSTEMD_CGROUP_ENABLE_LEGACY_FORCE=1) active_force=1 ;;
+  esac
+done
 
 printf 'Kernel: %s\n' "$(uname -r)"
 printf 'CONFIG_CPUSETS_V1: %s\n' "$([[ $has_cgroup_v1 == 1 ]] && echo enabled || echo not confirmed)"
@@ -65,6 +75,7 @@ printf 'Waydroid network script: %s\n' "$net_script"
 
 changes=()
 boot_change=0
+boot_reboot_pending=0
 net_change=0
 boot_line=
 if [[ -n "$boot_file" && -r "$boot_file" ]]; then
@@ -98,6 +109,8 @@ if [[ -n "$boot_file" && -r "$boot_file" ]]; then
       if [[ "$desired_line" != "$boot_line" ]]; then
         boot_change=1
         changes+=("Set legacy cgroup mode and force it for systemd")
+      elif (( ! active_unified || ! active_force )); then
+        boot_reboot_pending=1
       fi
     fi
   fi
@@ -114,7 +127,9 @@ if [[ -f "$net_script" ]] && command -v iptables-nft >/dev/null; then
 fi
 
 if (( ${#changes[@]} == 0 )); then
-  if [[ -n "$v1_mounts" ]]; then
+  if (( boot_reboot_pending )); then
+    echo "Boot settings are saved but not active yet. Reboot, wait one minute, then rerun this helper."
+  elif [[ -n "$v1_mounts" ]]; then
     echo "No host boot or network-script changes are needed."
     echo "Try starting Waydroid as your desktop user: waydroid session start"
   else
@@ -184,7 +199,7 @@ fi
 
 if (( dry_run )); then
   echo "Dry run only; no files were changed."
-elif (( boot_change )); then
+elif (( boot_change || boot_reboot_pending )); then
   echo "Reboot the Pi, wait one minute, then rerun: sudo pidroid waydroid-fix"
 else
   echo "Network script updated. Retry Waydroid with: waydroid session start"
