@@ -29,3 +29,15 @@ imports: check-arm64
 
 clean:
 	rm -f loader libanswer.so libhello.so
+
+BIONIC_LIB ?= $(HOME)/.local/state/pidroid/system-img/system/apex/com.android.runtime/lib64/bionic
+JNI_INC ?= /usr/lib/jvm/java-21-openjdk-arm64/include
+
+jni: check-arm64
+	$(CC) $(CFLAGS) -shared -fPIC -nostdlib -I$(JNI_INC) -I$(JNI_INC)/linux \
+	  -Wl,--hash-style=sysv -Wl,-z,max-page-size=16384 -Wl,--no-as-needed \
+	  -L$(BIONIC_LIB) -lc -lm -ldl -o libbridge.so bridge.c
+	javac -d . NativeBridge.java
+	d8 --output . NativeBridge.class
+	mv classes.dex NativeBridge.dex
+	rm -f NativeBridge.class
