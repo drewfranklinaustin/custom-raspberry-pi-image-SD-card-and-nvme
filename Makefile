@@ -1,7 +1,16 @@
 CC ?= gcc
 CFLAGS = -O2 -Wall -Wextra
 
-test: loader libanswer.so
+.PHONY: test imports check-arm64 clean
+
+check-arm64:
+	@case "$$(uname -m)" in aarch64|arm64) : ;; \
+	 *) echo "make test requires an ARM64 loader and shared library; this host is $$(uname -m)" >&2; exit 1 ;; \
+	esac
+
+test: check-arm64
+	$(MAKE) clean
+	$(MAKE) loader libanswer.so
 	./loader ./libanswer.so answer
 
 loader: loader.c
@@ -13,5 +22,10 @@ libanswer.so: answer.c
 libhello.so: hello.c
 	clang --target=aarch64-linux-android29 -O2 -Wall -Wextra -shared -fPIC -nostdlib -fuse-ld=lld -Wl,--hash-style=sysv -Wl,-z,max-page-size=16384 -o $@ $<
 
-imports: loader libhello.so
+imports: check-arm64
+	$(MAKE) clean
+	$(MAKE) loader libhello.so
 	./loader ./libhello.so answer
+
+clean:
+	rm -f loader libanswer.so libhello.so

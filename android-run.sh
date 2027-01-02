@@ -13,7 +13,6 @@ done
 exec bwrap --unshare-all --die-with-parent \
   --ro-bind "$SYSTEM" /system \
   --ro-bind "$here/ld.config.txt" /linkerconfig/ld.config.txt \
-  --ro-bind "$here/ld.config.txt" /linkerconfig/ld.config.txt \
   --ro-bind "$RUNTIME" /apex/com.android.runtime \
   ${apexes[@]+"${apexes[@]}"} \
   --ro-bind "$here" /work --dir /data/dalvik-cache/arm64 \
