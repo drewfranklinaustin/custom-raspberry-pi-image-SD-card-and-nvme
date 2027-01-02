@@ -24,6 +24,9 @@ case "$command" in
   run)
     exec "$libdir/android-run.sh" "$@"
     ;;
+  waydroid-fix)
+    exec "$libdir/waydroid-fix.sh" "$@"
+    ;;
   help|-h|--help)
     cat <<'EOF'
 PiDroid commands:
@@ -32,6 +35,7 @@ PiDroid commands:
   pidroid setup [system.img]    Prepare an Android/Waydroid system image
   pidroid java [file.dex Class] Run a DEX program with Android ART
   pidroid run [command ...]     Run a command inside the Android image
+  sudo pidroid waydroid-fix     Back up and apply Waydroid host fixes
   pidroid down                  Unmount the prepared image
 EOF
     ;;

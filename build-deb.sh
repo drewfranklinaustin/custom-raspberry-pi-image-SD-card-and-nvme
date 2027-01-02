@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")" && pwd)
-version=${PIDROID_VERSION:-0.1.0}
+version=${PIDROID_VERSION:-0.1.1}
 arch=$(dpkg --print-architecture)
 out_dir=${1:-"$root/dist"}
 
@@ -30,7 +30,7 @@ gcc -O2 -Wall -Wextra -shared -fPIC -nostdlib \
   -o "$libdir/libanswer.so" "$root/answer.c"
 install -m 755 "$root/pidroid" "$pkg/usr/bin/pidroid"
 install -m 755 "$root/check-pi.sh" "$root/setup-rootfs.sh" \
-  "$root/android-run.sh" "$root/run-java.sh" "$libdir/"
+  "$root/android-run.sh" "$root/run-java.sh" "$root/waydroid-fix.sh" "$libdir/"
 install -m 644 "$root/ld.config.txt" "$root/Hello.dex" "$libdir/"
 install -m 644 "$root/README.md" "$pkg/usr/share/doc/pidroid/README.md"
 
