@@ -9,10 +9,17 @@ This is a loader exercise; it does not run APKs. Only load files you trust.
 Do not copy the native `loader` or `libanswer.so` build artifacts between
 different architectures. `make test` checks that it is running on ARM64.
 
-To prepare Android's runtime from a Waydroid system image:
+Build and install the PiDroid Debian package on 64-bit Raspberry Pi OS:
 
-    sudo ./setup-rootfs.sh /var/lib/waydroid/images/system.img
-    ./run-java.sh
+    ./build-deb.sh
+    sudo apt install ./dist/pidroid_0.1.0_arm64.deb
 
-The setup script mounts the system and runtime APEX read-only. The runtime
-image must match the Android binaries and libraries used by the DEX file.
+Use `pidroid help` to see the installed commands. To prepare Android's
+runtime from a Waydroid system image and run the included sample:
+
+    pidroid setup /var/lib/waydroid/images/system.img
+    pidroid java
+
+Setup uses `sudo` only for read-only mounts and stores state under the current
+user's state directory. To run another DEX file, use `pidroid java app.dex Main`.
+The runtime image must match the Android binaries and libraries used by the DEX.

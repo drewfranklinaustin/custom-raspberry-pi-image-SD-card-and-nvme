@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+libdir=${PIDROID_LIBDIR:-/usr/lib/pidroid}
+command=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+
+case "$command" in
+  setup)
+    exec "$libdir/setup-rootfs.sh" "$@"
+    ;;
+  down)
+    exec "$libdir/setup-rootfs.sh" --down
+    ;;
+  check)
+    exec sh "$libdir/check-pi.sh"
+    ;;
+  test)
+    exec "$libdir/loader" "$libdir/libanswer.so" answer
+    ;;
+  java)
+    exec "$libdir/run-java.sh" "$@"
+    ;;
+  run)
+    exec "$libdir/android-run.sh" "$@"
+    ;;
+  help|-h|--help)
+    cat <<'EOF'
+PiDroid commands:
+  pidroid check                 Report Pi compatibility details
+  pidroid test                  Run the native loader self-test
+  pidroid setup [system.img]    Prepare an Android/Waydroid system image
+  pidroid java [file.dex Class] Run a DEX program with Android ART
+  pidroid run [command ...]     Run a command inside the Android image
+  pidroid down                  Unmount the prepared image
+EOF
+    ;;
+  *)
+    echo "Unknown PiDroid command: $command" >&2
+    echo "Run 'pidroid help' for usage." >&2
+    exit 2
+    ;;
+esac

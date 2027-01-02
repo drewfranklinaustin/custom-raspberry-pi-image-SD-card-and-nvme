@@ -3,7 +3,13 @@
 # Usage: ./setup-rootfs.sh [path/to/system.img]      Undo: ./setup-rootfs.sh --down
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-work=$here/work
+if [ -n "${PIDROID_STATE_DIR:-}" ]; then
+  work=$PIDROID_STATE_DIR
+elif [ -d "$here/work" ]; then
+  work=$here/work
+else
+  work=${XDG_STATE_HOME:-"$HOME/.local/state"}/pidroid
+fi
 sys=$work/system-img
 rt=$work/runtime-img
 
@@ -47,4 +53,4 @@ else
 fi
 
 printf 'SYSTEM=%q\nRUNTIME=%q\n' "$root" "$runtime" > "$work/env"
-echo "Ready. Try: ./android-run.sh /system/bin/toybox uname -a"
+echo "Ready. Try: pidroid run /system/bin/toybox uname -a"
